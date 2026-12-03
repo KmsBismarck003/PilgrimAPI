@@ -11,6 +11,26 @@ from .cache import get_cached_response, set_cached_response
 HOP_BY_HOP_REQUEST_HEADERS = {"host", "content-length", "connection"}
 HOP_BY_HOP_RESPONSE_HEADERS = {"content-encoding", "transfer-encoding", "content-length"}
 
+_shared_client: httpx.AsyncClient | None = None
+
+
+def get_http_client() -> httpx.AsyncClient:
+    """Devuelve un cliente HTTP asíncrono persistente con pool Keep-Alive."""
+    global _shared_client
+    if _shared_client is None or _shared_client.is_closed:
+        timeout_config = httpx.Timeout(PROXY_TIMEOUT, connect=3.0)
+        limits = httpx.Limits(max_keepalive_connections=100, max_connections=500)
+        _shared_client = httpx.AsyncClient(timeout=timeout_config, limits=limits)
+    return _shared_client
+
+
+async def close_http_client() -> None:
+    """Cierra limpiamente el pool de conexiones HTTP al apagar el Gateway."""
+    global _shared_client
+    if _shared_client is not None and not _shared_client.is_closed:
+        await _shared_client.aclose()
+        _shared_client = None
+
 async def proxy_request(
     request: Request,
     target_base_url: str,
@@ -45,34 +65,33 @@ async def proxy_request(
     try:
         content = await request.body()
         
-        timeout_config = httpx.Timeout(PROXY_TIMEOUT, connect=3.0)
-        async with httpx.AsyncClient(timeout=timeout_config) as client:
-            resp = await client.request(
-                method=method,
-                url=base_target_url,
-                params=dict(request.query_params),
-                headers=forward_headers,
-                content=content if method in ["POST", "PUT", "PATCH", "DELETE"] else None
-            )
+        client = get_http_client()
+        resp = await client.request(
+            method=method,
+            url=base_target_url,
+            params=dict(request.query_params),
+            headers=forward_headers,
+            content=content if method in ["POST", "PUT", "PATCH", "DELETE"] else None
+        )
 
-            # Filtrar headers de respuesta
-            resp_headers = {
-                k: v for k, v in resp.headers.items()
-                if k.lower() not in HOP_BY_HOP_RESPONSE_HEADERS
-            }
+        # Filtrar headers de respuesta
+        resp_headers = {
+            k: v for k, v in resp.headers.items()
+            if k.lower() not in HOP_BY_HOP_RESPONSE_HEADERS
+        }
 
-            resp_content = resp.content
-            resp_status = resp.status_code
+        resp_content = resp.content
+        resp_status = resp.status_code
 
-            # Actualizar caché si aplica
-            if method == "GET" and cacheable and resp_status == 200:
-                set_cached_response(cache_key, resp_content, resp_status, resp_headers, ttl=CACHE_TTL)
+        # Actualizar caché si aplica
+        if method == "GET" and cacheable and resp_status == 200:
+            set_cached_response(cache_key, resp_content, resp_status, resp_headers, ttl=CACHE_TTL)
 
-            return Response(
-                content=resp_content,
-                status_code=resp_status,
-                headers=resp_headers
-            )
+        return Response(
+            content=resp_content,
+            status_code=resp_status,
+            headers=resp_headers
+        )
 
     except httpx.ConnectError:
         return Response(

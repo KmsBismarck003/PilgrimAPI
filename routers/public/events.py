@@ -22,3 +22,10 @@ async def venues_proxy(request: Request, sub_path: str = "") -> Response:
     """Enruta recintos y mapas de asientos hacia el microservicio de eventos."""
     target_path = f"/venues/{sub_path}" if sub_path else "/venues"
     return await proxy_request(request, SERVICES["events"], target_path)
+
+@router.api_route("/api/presale", methods=["GET", "POST"])
+@router.api_route("/api/presale/{sub_path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
+async def presale_proxy(request: Request, sub_path: str = "") -> Response:
+    """Enruta endpoints de preventa (/api/presale/**) hacia el microservicio de eventos."""
+    target_path = f"/presale/{sub_path}" if sub_path else "/presale"
+    return await proxy_request(request, SERVICES["events"], target_path)

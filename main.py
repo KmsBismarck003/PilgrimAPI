@@ -5,6 +5,7 @@ Puerta de enlace asíncrona, desacoplada y orientada a dominios y roles.
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pilgrim.core.config import SERVICES, PILGRIM_HOST, PILGRIM_PORT
+from pilgrim.core.proxy import close_http_client
 from pilgrim.routers import (
     admin_router,
     auth_router,
@@ -111,10 +112,15 @@ def root():
             "auth": "/api/auth",
             "gestor": "/api/manager, /api/stats/manager",
             "operador": "/api/staff, /api/stats/staff",
-            "public": "/api/events, /api/venues, /api/tickets, /api/payments, /api/refunds, /api/stats, /uploads"
+            "public": "/api/events, /api/venues, /api/presale, /api/tickets, /api/payments, /api/refunds, /api/stats, /uploads"
         },
         "target_services": SERVICES
     }
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Cierra el pool compartido de conexiones HTTP al detener el Gateway."""
+    await close_http_client()
 
 @app.get("/api/health")
 def health():
